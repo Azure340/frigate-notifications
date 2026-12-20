@@ -2,7 +2,7 @@
 
 A three-phase Frigate 0.18 review notification blueprint for Home Assistant.
 
-- **Version:** 2026-11-27 (date-based)
+- **Version:** 2026-12-20 (date-based)
 - **Requires:** Frigate 0.18+, Frigate integration (MQTT `frigate/reviews`), MQTT broker, HA companion app
 - **License:** MIT — see [LICENSE](LICENSE). Heavily rewritten from SgtBatten's Frigate Notifications blueprint — thanks for the inspiration.
 
@@ -24,13 +24,17 @@ The proxy has separate URL forms for tracked-object media and review media:
 - `…/api/frigate/notifications/{event_id}/clip.mp4` → tracked-object clip
 - `…/api/frigate/notifications/{review_id}/review_preview.gif` → review-scoped GIF
 
-The initial snapshot and the explicit Clip/Snapshot action links remain event-keyed and use the newest event id from `data.detections | max`. End-of-review and GenAI GIF updates use the review id with `review_preview.gif`, so their media is tied to the same review as the notification tag. Do not use a review id with an event-keyed endpoint (or an event id with the review GIF endpoint).
+The initial snapshot and the explicit Clip/Snapshot action links remain event-keyed and use the newest event id from `data.detections | max`. When a review carries no detections there is no event id: Clip/Snapshot are omitted (Silence remains) and the inline image uses the review GIF instead - a review id must never be used with an event-keyed endpoint (404). End-of-review and GenAI GIF updates use the review id with `review_preview.gif`, so their media is tied to the same review as the notification tag. Do not use a review id with an event-keyed endpoint (or an event id with the review GIF endpoint).
 
 For multiple Frigate instances, the `client_id` input accepts the MQTT client ID with or without surrounding slashes; the blueprint normalizes the path segment. Leave it blank for a single instance.
 
 ### Notification proxy access
 
 The Frigate integration's notification media proxy is deliberately unauthenticated so mobile devices can fetch pushed media. Keep it enabled only when you use it, and choose `notification_proxy_expire_after_seconds` deliberately: `0` means media URLs never expire. A finite expiry is evaluated from the timestamp prefix of the event/review ID, so allow for long review durations as well as the period users may need to open an old notification.
+
+## Changes in 2026-12-20
+
+Review-only notifications (no detections) no longer build Clip/Snapshot links from the review id, which the event-keyed endpoints answer with 404. The event id is empty when there are no detections, Clip/Snapshot are omitted (Silence remains), and the inline image falls back to `review_preview.gif`. No input changed; existing automations need no edits.
 
 ## Changes in 2026-11-27
 
@@ -113,6 +117,7 @@ Notification media reliability. Nothing about what triggers a notification chang
 
 ## History
 
+- **2026-12-20:** Review-only 404 fix - no event-keyed media URL is built from a review id; Clip/Snapshot omitted when a review has no detections, inline image falls back to the review GIF.
 - **2026-11-27:** Media reliability - single `image` key (no duplicate download per push), `final_delay` 25 s / `genai_send_delay` 30 s, and the GenAI safety net skips summaries already delivered with the GIF update.
 - **2026-10-07:** Notification icon matched against object classes (`objects`, `-verified` stripped) instead of `label` — fixes the icon flipping to `mdi:cctv` when the GenAI update landed after an LPR/face sub-label was assigned.
 - **2026-09-24:** All end-of-review and GenAI GIFs use the review-scoped `review_preview.gif`, keyed to the notification review id; snapshots and action links remain event-keyed.

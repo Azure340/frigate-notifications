@@ -1,5 +1,5 @@
 blueprint:
-  name: Frigate Review Notification (2026-11-27)
+  name: Frigate Review Notification (2026-12-20)
   description: >-
     Three-phase Frigate review notification, one automation per camera selection.
     Phase 1: sends '<Label> detected' + snapshot (beeps once) as soon as the
@@ -166,6 +166,15 @@ blueprint:
     the media and could land last with a failed fetch, leaving the
     notification without a picture. Reviews that are still open are always
     handled by the safety net.
+
+    2026-12-20 changes: fixed review-only notifications returning 404 on the
+    Clip/Snapshot buttons. The event id used by the event-keyed media endpoints
+    (snapshot.jpg / clip.mp4) is now empty - never the review id - when a review
+    carries no detections; Clip/Snapshot are then omitted from the notification
+    actions (Silence remains), and the inline image falls back to the
+    review-scoped preview GIF (review_preview.gif, keyed by the review id)
+    instead of an event snapshot URL built from a review id. Reviews with
+    detections are unchanged.
   domain: automation
   input:
     camera:
@@ -500,7 +509,7 @@ actions:
               data: "{{ event.get('after', {}).get('data', {}) }}"
               detections: "{{ data.get('detections', []) }}"
               review_id: "{{ event.get('after', {}).get('id', '') }}"
-              id: "{{ (detections | max) if detections else review_id }}"
+              id: "{{ (detections | max) if detections else '' }}"
               camera_name: "{{ event.get('after', {}).get('camera', '') }}"
               ended: "{{ (event.get('after', {}).get('end_time')) is not none }}"
               gif_id: "{{ review_id }}"
@@ -518,7 +527,13 @@ actions:
               sub_labels: "{{ data.get('sub_labels', []) }}"
               label: "{% set data = namespace(labels=[]) %} {% for obj in objects %}\n  {% if '-verified' not in obj %}\n    {% set data.labels = data.labels + [obj] %}\n  {% endif %}\n{% endfor %} {% set data.labels = data.labels + sub_labels %} {{ data.labels | unique | list | sort | join(', ') | title }}"
               notification_icon: !input notification_icon
-              attachment_url: "{{ (base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ gif_id ~ '/' ~ gif_file) if (ended and final_update) else (base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/snapshot.jpg?bbox=1') }}"
+              notification_actions: >-
+                {% set ns = namespace(actions=[]) %}
+                {% if id %}
+                {% set ns.actions = ns.actions + [{'action': 'URI', 'title': 'Clip', 'uri': base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/clip.mp4'}, {'action': 'URI', 'title': 'Snapshot', 'uri': base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/snapshot.jpg'}] %}
+                {% endif %}
+                {{ ns.actions + [{'action': 'silence-' ~ this.entity_id, 'title': 'Silence'}] }}
+              attachment_url: "{{ (base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ gif_id ~ '/' ~ gif_file) if ((ended and final_update) or not id) else (base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/snapshot.jpg?bbox=1') }}"
           - if:
               - "{{ genai_has_content }}"
             then:
@@ -542,15 +557,7 @@ actions:
                           ttl: 0
                           priority: high
                           alert_once: "{{ alert_once }}"
-                          actions:
-                            - action: URI
-                              title: Clip
-                              uri: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/clip.mp4"
-                            - action: URI
-                              title: Snapshot
-                              uri: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/snapshot.jpg"
-                            - action: "silence-{{ this.entity_id }}"
-                              title: Silence
+                          actions: "{{ notification_actions }}"
       - alias: Frigate Event
         conditions:
           - condition: trigger
@@ -561,7 +568,7 @@ actions:
               data: "{{ event.get('after', {}).get('data', {}) }}"
               detections: "{{ data.get('detections', []) }}"
               review_id: "{{ event.get('after', {}).get('id', '') }}"
-              id: "{{ (detections | max) if detections else review_id }}"
+              id: "{{ (detections | max) if detections else '' }}"
               objects: "{{ data.get('objects', []) }}"
               sub_labels: "{{ data.get('sub_labels', []) }}"
               camera_name: "{{ event.get('after', {}).get('camera', '') }}"
@@ -573,7 +580,15 @@ actions:
               message: "{{ label }} detected - {{ camera_name }} at {{ event.get('after', {}).get('start_time', now().timestamp()) | timestamp_custom('%H:%M') }}"
               tag: "{{ review_id }}"
               severity_satisfied: "{{ ((event.get('after', {}).get('severity')) or 'detection') in review_severity }}"
-              attachment_url: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/snapshot.jpg?bbox=1"
+              notification_actions: >-
+                {% set ns = namespace(actions=[]) %}
+                {% if id %}
+                {% set ns.actions = ns.actions + [{'action': 'URI', 'title': 'Clip', 'uri': base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/clip.mp4'}, {'action': 'URI', 'title': 'Snapshot', 'uri': base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/snapshot.jpg'}] %}
+                {% endif %}
+                {{ ns.actions + [{'action': 'silence-' ~ this.entity_id, 'title': 'Silence'}] }}
+              gif_id: "{{ review_id }}"
+              gif_file: review_preview.gif
+              attachment_url: "{{ (base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ gif_id ~ '/' ~ gif_file) if not id else (base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/snapshot.jpg?bbox=1') }}"
           - if:
               - "{{ severity_satisfied }}"
             then:
@@ -599,15 +614,7 @@ actions:
                               name: "{{ sound }}"
                               volume: 100
                               critical: false
-                          actions:
-                            - action: URI
-                              title: Clip
-                              uri: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/clip.mp4"
-                            - action: URI
-                              title: Snapshot
-                              uri: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/snapshot.jpg"
-                            - action: "silence-{{ this.entity_id }}"
-                              title: Silence
+                          actions: "{{ notification_actions }}"
               - variables:
                   sent_phase1: true
           - repeat:
@@ -634,12 +641,18 @@ actions:
                     sub_label_updated: "{{ update_sub_label and evt_type != 'genai' and sub_labels != before_sub_labels }}"
                     objects: "{{ event.get('after', {}).get('data', {}).get('objects', []) }}"
                     detections: "{{ event.get('after', {}).get('data', {}).get('detections', []) }}"
-                    id: "{{ (detections | max) if detections else id }}"
+                    id: "{{ (detections | max) if detections else (id | default('')) }}"
                     gif_id: "{{ review_id }}"
                     gif_file: review_preview.gif
                     label: "{% set data = namespace(labels=[]) %} {% for obj in objects %}\n  {% if '-verified' not in obj %}\n    {% set data.labels = data.labels + [obj] %}\n  {% endif %}\n{% endfor %} {% set data.labels = data.labels + sub_labels %} {{ data.labels | unique | list | sort | join(', ') | title }}"
                     message: "{{ label }} detected - {{ camera_name }} at {{ event.get('after', {}).get('start_time', now().timestamp()) | timestamp_custom('%H:%M') }}"
-                    attachment_url: "{{ ((base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ gif_id ~ '/' ~ gif_file) if (seen_end and final_update) else (base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/snapshot.jpg?bbox=1')) }}"
+                    notification_actions: >-
+                      {% set ns = namespace(actions=[]) %}
+                      {% if id %}
+                      {% set ns.actions = ns.actions + [{'action': 'URI', 'title': 'Clip', 'uri': base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/clip.mp4'}, {'action': 'URI', 'title': 'Snapshot', 'uri': base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/snapshot.jpg'}] %}
+                      {% endif %}
+                      {{ ns.actions + [{'action': 'silence-' ~ this.entity_id, 'title': 'Silence'}] }}
+                    attachment_url: "{{ ((base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ gif_id ~ '/' ~ gif_file) if ((seen_end and final_update) or not id) else (base_url ~ '/api/frigate' ~ client_id ~ '/notifications/' ~ id ~ '/snapshot.jpg?bbox=1')) }}"
                 - if:
                     - "{{ not (sent_phase1 | default(false)) and severity_satisfied }}"
                   then:
@@ -665,15 +678,7 @@ actions:
                                     name: "{{ sound }}"
                                     volume: 100
                                     critical: false
-                                actions:
-                                  - action: URI
-                                    title: Clip
-                                    uri: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/clip.mp4"
-                                  - action: URI
-                                    title: Snapshot
-                                    uri: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/snapshot.jpg"
-                                  - action: "silence-{{ this.entity_id }}"
-                                    title: Silence
+                                actions: "{{ notification_actions }}"
                     - variables:
                         sent_phase1: true
                         sent_gif: "{{ seen_end }}"
@@ -721,15 +726,7 @@ actions:
                                     ttl: 0
                                     priority: high
                                     alert_once: "{{ alert_once }}"
-                                    actions:
-                                      - action: URI
-                                        title: Clip
-                                        uri: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/clip.mp4"
-                                      - action: URI
-                                        title: Snapshot
-                                        uri: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/snapshot.jpg"
-                                      - action: "silence-{{ this.entity_id }}"
-                                        title: Silence
+                                    actions: "{{ notification_actions }}"
                         - variables:
                             sent_gif: true
                     - if:
@@ -753,15 +750,7 @@ actions:
                                     ttl: 0
                                     priority: high
                                     alert_once: "{{ alert_once }}"
-                                    actions:
-                                      - action: URI
-                                        title: Clip
-                                        uri: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/clip.mp4"
-                                      - action: URI
-                                        title: Snapshot
-                                        uri: "{{ base_url }}/api/frigate{{ client_id }}/notifications/{{ id }}/snapshot.jpg"
-                                      - action: "silence-{{ this.entity_id }}"
-                                        title: Silence
+                                    actions: "{{ notification_actions }}"
                 - variables:
                     exit_loop: "{{ timed_out or (seen_end and ((sent_gif | default(false)) or not final_update or not (sent_phase1 | default(false)))) }}"
               until:

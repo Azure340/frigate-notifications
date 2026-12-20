@@ -2,6 +2,22 @@
 
 New entries are added at the top. Entries dated 2026-09-06 through 2026-10-31 live in the `Changes in ...` sections of [README.md](README.md) and are unchanged.
 
+## 2026-12-20 - review-only notifications no longer 404 on Clip/Snapshot
+
+`frigate_review_notification.yaml` changed (blueprint name version bumped to 2026-12-20). Inputs, triggers and conditions are untouched; no automation input needs changing.
+
+### The bug
+
+The event-keyed media endpoints (`snapshot.jpg`, `clip.mp4`) need an **event** id, but the blueprint fell back to the **review** id when a review carried no detections. A review id on an event endpoint answers 404 (verified live: review id -> 404 JSON, event id -> 200 image/jpeg), so review-only notifications had a broken inline snapshot and broken Clip/Snapshot buttons, shown by the app as a generic connection error.
+
+### The fix
+
+- The event id is now empty when there are no detections, in all three variables blocks (GenAI branch, initial event branch, wait loop). The wait loop still keeps a previously resolved event id.
+- Clip/Snapshot are built as a `notification_actions` list variable that only includes the two event buttons when an event id exists; Silence is always included. All five send sites use that variable.
+- The inline image falls back to the review-scoped `review_preview.gif` (keyed by the review id) whenever there is no event id, instead of an event snapshot URL built from a review id.
+
+Reviews with detections are unchanged. The list-variable mechanism was verified on a live instance with a throwaway probe script (created, run, deleted).
+
 ## 2026-11-27 - media reliability: one media key, longer GIF window, deduplicated safety net
 
 `frigate_review_notification.yaml` changed. Triggering is untouched; the notify payloads and two delay defaults changed.
